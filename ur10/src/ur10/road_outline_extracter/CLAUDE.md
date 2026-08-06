@@ -109,8 +109,25 @@ geometry is reprojected to the stored EPSG.
 
 - **osmnx 2.1.0 `simplify=True` collapses sparse rural drive graphs to 1 node.**
   `osm.download_graph` uses `simplify=False` (also gives full-resolution curves).
+- **osmnx drops all but the largest connected component by default** →
+  `osm.download_graph` sets `retain_all=True`. Otherwise a road that connects to
+  the rest of the local graph only through excluded way types is silently
+  deleted: a switchbacked mountain road (Ma-1043, Mallorca) whose middle links to
+  the `drive` graph only via `path`/`track` vanished under `drive`, snapping the
+  clicks to a road 1.3 km away and routing a 2-point straight line. With all
+  components retained the clicks snap to the real road, and because `drive` still
+  omits the trail shortcuts the route follows the road's switchbacks (2.04 km)
+  rather than cutting across them (what `all` does: 1.8 km). **Prefer `drive` for
+  named through-roads;** `all` re-enables path/track shortcuts.
 - **Nearest node** is a small numpy scan in `osm._nearest_node` — deliberately
   avoids osmnx's `nearest_nodes`, which needs scikit-learn on unprojected graphs.
+- **Endpoint off the selected network** → `geometry._assert_endpoints_on_route`
+  raises `EndpointsOffRoad` when a clicked point is > `ENDPOINT_SNAP_TOLERANCE_M`
+  (250 m) from the routed line — the safety net for when a point's road is truly
+  absent from the chosen `network_type` (snapping to a distant road would
+  "extract" a meaningless straight line). Retaining all components (above) fixes
+  most of these; what remains is genuinely off-network points (try `all`, or fix
+  the coordinate).
 - **SVG y-flip**: `layout` works y-up (map convention); `svg.render` flips to
   y-down so north is up on paper.
 - **`<path>` output**: `svg.render` emits `<path>` (M/L). The robot's `parse_svg`

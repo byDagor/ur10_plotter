@@ -87,6 +87,7 @@ def _metadata_from_dict(data: dict) -> RoadMetadata:
         nickname=data.get("nickname"),
         real_name=data.get("real_name"),
         date_first_skated=data.get("date_first_skated"),
+        address=data.get("address"),
         start=latlon(data.get("start")),
         finish=latlon(data.get("finish")),
         created_at=data.get("created_at"),

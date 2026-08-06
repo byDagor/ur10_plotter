@@ -1,0 +1,15 @@
+{
+  "nickname": "d'Aldana",
+  "real_name": null,
+  "date_first_skated": null,
+  "address": "Ma-11A, 07110 Bunyola, Illes Balears, Espana",
+  "start": {
+    "lat": 39.729951,
+    "lon": 2.687019
+  },
+  "finish": {
+    "lat": 39.722752,
+    "lon": 2.685967
+  },
+  "created_at": "2026-08-04T23:54:56"
+}

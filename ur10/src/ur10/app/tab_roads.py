@@ -64,6 +64,7 @@ class RoadsTab(BaseTab):
         self.bridge = EventBridge(handlers={
             "-LOG_MESSAGE-": self.log,
             "-ROADS_DONE-": self._on_extract_done,
+            "-ROADS_ADDRESS-": self._on_address,
         })
 
     # ------------------------------------------------------------------ #
@@ -103,6 +104,12 @@ class RoadsTab(BaseTab):
         dpg.add_button(label="Refresh List", width=-1, callback=self.refresh_runs)
         dpg.add_input_text(label="Real name", tag="roads_realname", width=-90,
                            hint="Mount Hamilton Rd", on_enter=True, callback=self.replot)
+        dpg.add_text("Address (from drop-in coords)")
+        with dpg.group(horizontal=True):
+            dpg.add_input_text(tag="roads_address", width=-72,
+                               hint="click Lookup, or edit freely")
+            dpg.add_button(label="Lookup", tag="roads_btn_address", width=64,
+                           callback=self.lookup_address)
         dpg.add_input_text(label="Nickname", tag="roads_nick", width=-90,
                            hint="nickname", on_enter=True, callback=self.replot)
         dpg.add_input_text(label="Date skated", tag="roads_date", width=-90,
@@ -150,8 +157,11 @@ class RoadsTab(BaseTab):
                              callback=self.replot)
             dpg.add_checkbox(label="Descent", tag="roads_lbl_descent", default_value=False,
                              callback=self.replot)
-        dpg.add_checkbox(label="Max grade", tag="roads_lbl_grade", default_value=False,
-                         callback=self.replot)
+        with dpg.group(horizontal=True):
+            dpg.add_checkbox(label="Max grade", tag="roads_lbl_grade", default_value=False,
+                             callback=self.replot)
+            dpg.add_checkbox(label="Address", tag="roads_lbl_address", default_value=False,
+                             callback=self.replot)
         dpg.add_combo(FONTS, label="Font", default_value="futural", tag="roads_lbl_font",
                       width=150, callback=self.replot)
         dpg.add_input_float(label="Text size (mm)", tag="roads_lbl_size", default_value=4.0,
@@ -211,6 +221,42 @@ class RoadsTab(BaseTab):
         else:
             self.log(f"Pasted {text}")
 
+    def lookup_address(self, sender=None, app_data=None, user_data=None):
+        """Reverse-geocode the drop-in coordinate into the Address field.
+
+        Best-effort, off-thread (like extract): Nominatim is a network call, so a
+        slow/rate-limited geocoder can't stall the UI. The result lands in an
+        ordinary editable input, so the user can always correct it. Triggered
+        manually by the Lookup button and automatically after a successful
+        Extract when the field is still empty (see ``_on_extract_done``).
+        """
+        start = LatLon.parse(dpg.get_value("roads_start"))
+        if start is None:
+            self.log("Enter a valid 'lat, lon' drop-in coordinate to look up its "
+                     "address.")
+            return
+        dpg.configure_item("roads_btn_address", enabled=False, label="...")
+        threading.Thread(target=self._address_worker, args=(start,),
+                         daemon=True).start()
+
+    def _address_worker(self, point):
+        try:
+            from road_outline_extracter import geocode      # stdlib urllib only
+            address = geocode.reverse_geocode(point)
+        except Exception as exc:                             # network / no address
+            self.bridge.write_event_value("-ROADS_ADDRESS-", (None, str(exc)))
+            return
+        self.bridge.write_event_value("-ROADS_ADDRESS-", (address, None))
+
+    def _on_address(self, value):
+        address, err = value
+        dpg.configure_item("roads_btn_address", enabled=True, label="Lookup")
+        if err is not None:
+            self.log(f"Address lookup failed: {err}")
+            return
+        dpg.set_value("roads_address", address)
+        self.log(f"Address: {address}")
+
     def extract(self):
         start = LatLon.parse(dpg.get_value("roads_start"))
         finish = LatLon.parse(dpg.get_value("roads_finish"))
@@ -256,6 +302,10 @@ class RoadsTab(BaseTab):
         self._set_extract_info(road)
         km = road.length_m / 1000
         self.log(f"Extracted {km:.2f} km ({road.n_points} points, EPSG:{road.utm_epsg}).")
+        # Auto-fill the address from the drop-in, but never clobber a value the
+        # user already typed (or one loaded from a saved run).
+        if not (dpg.get_value("roads_address") or "").strip():
+            self.lookup_address()
         self.replot()
 
     def _set_extract_info(self, road):
@@ -298,6 +348,7 @@ class RoadsTab(BaseTab):
             dpg.set_value("roads_finish", f"{run.metadata.finish.lat}, {run.metadata.finish.lon}")
         dpg.set_value("roads_nick", run.metadata.nickname or "")
         dpg.set_value("roads_realname", run.metadata.real_name or "")
+        dpg.set_value("roads_address", run.metadata.address or "")
         dpg.set_value("roads_date", run.metadata.date_first_skated or "")
         if run.plot_config:
             self._apply_config(run.plot_config)
@@ -363,6 +414,7 @@ class RoadsTab(BaseTab):
             nickname=clean("roads_nick"),
             real_name=clean("roads_realname"),
             date_first_skated=clean("roads_date"),
+            address=clean("roads_address"),
             start=self._start,
             finish=self._finish,
         )
@@ -371,6 +423,7 @@ class RoadsTab(BaseTab):
         return LabelConfig(
             enabled=dpg.get_value("roads_lbl_on"),
             show_name=dpg.get_value("roads_lbl_name"),
+            show_address=dpg.get_value("roads_lbl_address"),
             show_nickname=dpg.get_value("roads_lbl_nick"),
             show_date=dpg.get_value("roads_lbl_date"),
             show_coords=dpg.get_value("roads_lbl_coords"),
@@ -391,6 +444,7 @@ class RoadsTab(BaseTab):
     def _apply_label_config(self, cfg):
         dpg.set_value("roads_lbl_on", cfg.enabled)
         dpg.set_value("roads_lbl_name", cfg.show_name)
+        dpg.set_value("roads_lbl_address", cfg.show_address)
         dpg.set_value("roads_lbl_nick", cfg.show_nickname)
         dpg.set_value("roads_lbl_date", cfg.show_date)
         dpg.set_value("roads_lbl_coords", cfg.show_coords)

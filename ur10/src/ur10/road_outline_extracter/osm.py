@@ -68,12 +68,22 @@ def download_graph(
     # and (2) the unsimplified graph keeps every OSM vertex, so the stitched
     # centerline captures the road's curves at full resolution. We reduce vertex
     # count later with a metric-aware simplify in geometry.py.
+    #
+    # retain_all=True keeps every connected component. osmnx's default drops all
+    # but the largest, which silently deletes a road that only connects to the
+    # rest of the network through excluded way types -- e.g. a switchbacked
+    # mountain road (Ma-1043, Mallorca) whose middle links to the drive graph
+    # only via paths/tracks would be discarded under "drive", snapping the clicks
+    # to a distant road and routing a straight line. Keeping all components lets
+    # the clicks snap to the real road, and because "drive" still omits the trail
+    # shortcuts, the route then follows the road instead of cutting its switchbacks.
     return ox.graph_from_point(
         center,
         dist=radius_m,
         dist_type="bbox",
         network_type=network_type,
         simplify=False,
+        retain_all=True,
     )
 
 

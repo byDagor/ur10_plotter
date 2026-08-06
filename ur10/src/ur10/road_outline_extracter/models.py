@@ -110,6 +110,7 @@ class LabelConfig:
 
     enabled: bool = False
     show_name: bool = True
+    show_address: bool = False
     show_nickname: bool = False
     show_date: bool = True
     show_coords: bool = False
@@ -138,6 +139,7 @@ class RoadMetadata:
     nickname: str | None = None
     real_name: str | None = None
     date_first_skated: str | None = None  # "YYYY-MM-DD"
+    address: str | None = None  # reverse-geocoded from start (Nominatim); editable
     start: LatLon | None = None
     finish: LatLon | None = None
     created_at: str | None = None  # ISO 8601, stamped on save

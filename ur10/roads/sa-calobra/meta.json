@@ -1,14 +1,15 @@
 {
   "nickname": "Sa Calobra",
-  "real_name": null,
-  "date_first_skated": "2026-08-14",
+  "real_name": "Ma-2141, Escorca, Serra de",
+  "date_first_skated": null,
+  "address": "Tramuntana, 07315, Espana",
   "start": {
-    "lat": 39.83040620507002,
-    "lon": 2.816705703735352
+    "lat": 39.83115,
+    "lon": 2.816464
   },
   "finish": {
-    "lat": 39.847640328153524,
-    "lon": 2.79801607131958
+    "lat": 39.8503,
+    "lon": 2.79994
   },
-  "created_at": "2026-07-09T22:12:24"
+  "created_at": "2026-08-04T22:11:59"
 }

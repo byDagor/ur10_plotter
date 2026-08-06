@@ -1,0 +1,15 @@
+{
+  "nickname": "Son Vida",
+  "real_name": null,
+  "date_first_skated": null,
+  "address": "Ma-1043, Palma, Illes Balears, Espana",
+  "start": {
+    "lat": 39.580541,
+    "lon": 2.573405
+  },
+  "finish": {
+    "lat": 39.580832,
+    "lon": 2.579855
+  },
+  "created_at": "2026-08-04T23:49:56"
+}

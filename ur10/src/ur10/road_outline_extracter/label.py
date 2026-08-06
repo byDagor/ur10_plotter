@@ -8,6 +8,7 @@ form a block anchored at the user's chosen position (a corner or center):
     ......... <nickname> .........        (canvas top-center, the title)
 
     <real name>
+    <address>                             (optional, reverse-geocoded)
     <road length>                         <- this block is anchored + nudgeable
     <descent m / ft>                         (optional, from the DEM profile)
     <max grade %>                            (optional, from the DEM profile)
@@ -100,6 +101,8 @@ def build_rows(
                             base + NICKNAME_SIZE_BONUS_MM, is_title=True))
     if config.show_name and metadata.real_name:
         rows.append(RowSpec(metadata.real_name.strip(), base))
+    if config.show_address and metadata.address:
+        rows.append(RowSpec(metadata.address.strip(), base))
     if config.show_distance and road is not None:
         km = road.length_m / 1000
         rows.append(RowSpec(f"{km:.1f} km / {km * 0.621:.1f} mi", base))
