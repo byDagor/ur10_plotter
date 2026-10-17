@@ -1,7 +1,8 @@
-import math
 from xml.dom import minidom
 from svg.path import parse_path, Move, Close, Line
 import re
+
+from robot.placement import Placement, place_point_mm, canvas_mm_to_robot_xy
 
 _CURVE_SAMPLES = 16   # points per curved segment when flattening a <path>
 
@@ -83,46 +84,21 @@ def _get_points_from_element(element):
             
     return paths
 
-def parse_svg(
-    file_path: str,
-    start_x: float,
-    start_y: float,
-    start_z: float,
-    rx: float,
-    ry: float,
-    rz: float,
-    canvas_width_mm: float,
-    canvas_height_mm: float,
-    dry_run: bool = False,
-    corner: str = "Top Left",
-    safe_z_offset: float = 0.01,
-    rotation_angle: int = 0
-):
-    """
-    Parses an SVG file, scales it to fit the canvas, and converts path data into robot poses.
-    Handles <path>, <polyline>, <polygon>, and <line> elements.
+def get_svg_size_mm(file_path):
+    """Native SVG size and origin: viewBox -> width/height attrs -> computed
+    bounds from elements, in that fallback order (unchanged from parse_svg's
+    original inline logic, extracted so the placement gizmo's loader and
+    parse_svg are guaranteed to agree on native SVG size).
 
-    :param file_path: Path to the SVG file.
-    :param start_x: Starting X coordinate for the robot (in meters).
-    :param start_y: Starting Y coordinate for the robot (in meters).
-    :param start_z: Starting Z coordinate for the robot (in meters).
-    :param rx: Rotation around X for the robot.
-    :param ry: Rotation around Y for the robot.
-    :param rz: Rotation around Z for the robot.
-    :param canvas_width_mm: The width of the target canvas in millimeters.
-    :param canvas_height_mm: The height of the target canvas in millimeters.
-    :param dry_run: If True, the Z coordinate will not be modified for drawing.
-    :param corner: The corner of the canvas to use as the origin.
-    :param safe_z_offset: The safe height offset for pen-up moves.
-    :param rotation_angle: The global rotation to apply to the drawing.
-    :return: A tuple containing a list of paths (each a list of poses), 
-             the scaled width (in meters), and the scaled height (in meters).
+    Returns (svg_width, svg_height, min_x_svg, min_y_svg) in the SVG's own
+    native units (not yet scaled to mm). Mirrors the original's asymmetric
+    fallback: a malformed viewBox falls back to width/height only (not further
+    to computed bounds); only a missing viewBox falls all the way through.
     """
+    doc = minidom.parse(file_path)
     try:
-        doc = minidom.parse(file_path)
         svg_element = doc.getElementsByTagName('svg')[0]
 
-        # --- 1. Get SVG dimensions from viewBox or width/height attributes ---
         viewbox_str = svg_element.getAttribute('viewBox')
         if viewbox_str:
             try:
@@ -139,40 +115,95 @@ def parse_svg(
                 svg_height = float(svg_element.getAttribute('height'))
                 min_x_svg, min_y_svg = 0, 0
             except (ValueError, TypeError):
-                 print("Warning: SVG has no viewBox or width/height attributes. Calculating bounds from elements.")
-                 all_points = []
-                 supported_tags = ['path', 'polyline', 'polygon', 'line']
-                 elements = []
-                 for tag in supported_tags:
-                     elements.extend(doc.getElementsByTagName(tag))
-                 for el in elements:
-                     paths = _get_points_from_element(el)
-                     for path in paths:
+                print("Warning: SVG has no viewBox or width/height attributes. Calculating bounds from elements.")
+                all_points = []
+                supported_tags = ['path', 'polyline', 'polygon', 'line']
+                elements = []
+                for tag in supported_tags:
+                    elements.extend(doc.getElementsByTagName(tag))
+                for el in elements:
+                    for path in _get_points_from_element(el):
                         all_points.extend(path)
-                 if not all_points:
-                     return [], 0, 0
-                 min_x_svg = min(p[0] for p in all_points)
-                 max_x_svg = max(p[0] for p in all_points)
-                 min_y_svg = min(p[1] for p in all_points)
-                 max_y_svg = max(p[1] for p in all_points)
-                 svg_width = max_x_svg - min_x_svg
-                 svg_height = max_y_svg - min_y_svg
-        
+                if not all_points:
+                    return 0.0, 0.0, 0.0, 0.0
+                min_x_svg = min(p[0] for p in all_points)
+                max_x_svg = max(p[0] for p in all_points)
+                min_y_svg = min(p[1] for p in all_points)
+                max_y_svg = max(p[1] for p in all_points)
+                svg_width = max_x_svg - min_x_svg
+                svg_height = max_y_svg - min_y_svg
+
+        return svg_width, svg_height, min_x_svg, min_y_svg
+    finally:
+        doc.unlink()
+
+
+def parse_svg(
+    file_path: str,
+    start_x: float,
+    start_y: float,
+    start_z: float,
+    rx: float,
+    ry: float,
+    rz: float,
+    canvas_width_mm: float,
+    canvas_height_mm: float,
+    dry_run: bool = False,
+    corner: str = "Top Left",
+    safe_z_offset: float = 0.01,
+    canvas_rotation_deg: float = 0.0,
+    placement: Placement = None,
+    apply_mount_offset: bool = True,
+):
+    """
+    Parses an SVG file, places it on the canvas, and converts path data into robot poses.
+    Handles <path>, <polyline>, <polygon>, and <line> elements.
+
+    :param file_path: Path to the SVG file.
+    :param start_x: Starting X coordinate for the robot (in meters) -- home_pose's X.
+    :param start_y: Starting Y coordinate for the robot (in meters) -- home_pose's Y.
+    :param start_z: Starting Z coordinate for the robot (in meters).
+    :param rx: Rotation around X for the robot.
+    :param ry: Rotation around Y for the robot.
+    :param rz: Rotation around Z for the robot.
+    :param canvas_width_mm: The width of the physical canvas in millimeters.
+    :param canvas_height_mm: The height of the physical canvas in millimeters.
+    :param dry_run: If True, the Z coordinate will not be modified for drawing.
+    :param corner: Which corner of the canvas home_pose represents.
+    :param safe_z_offset: The safe height offset for pen-up moves.
+    :param canvas_rotation_deg: Physical-setup rotation (how the paper is taped
+        to the table) -- combined with the fixed diagonal-mount offset. See
+        robot.placement for why this is kept separate from `placement` below.
+    :param placement: Where the drawing sits within the canvas (free scale,
+        rotation, and position) -- see robot.placement.Placement. Defaults to
+        Placement.fit_to_canvas(...), matching the previous (only) behavior.
+    :param apply_mount_offset: False for an "upright" preview that cancels both
+        the mount offset and canvas_rotation_deg together (Demo Draw); True for
+        the real plot / Check Canvas.
+    :return: A tuple containing a list of paths (each a list of poses),
+             the placed drawing's width (in meters), and height (in meters).
+    """
+    if placement is None:
+        placement = Placement.fit_to_canvas(canvas_width_mm, canvas_height_mm)
+    try:
+        svg_width, svg_height, min_x_svg, min_y_svg = get_svg_size_mm(file_path)
+
         # --- Handle cases where SVG has no size ---
         if svg_width == 0 or svg_height == 0:
             print("Warning: SVG width or height is zero. Using 1.0 as scale factor.")
             scale_factor = 1.0
         else:
-            # --- 2. Calculate the scaling factor to fit canvas ---
+            # --- Scale factor to fit the drawing snugly into the canvas ---
             scale_x = canvas_width_mm / svg_width
             scale_y = canvas_height_mm / svg_height
             scale_factor = min(scale_x, scale_y)
 
-        scaled_width_m = (svg_width * scale_factor) / 1000.0
-        scaled_height_m = (svg_height * scale_factor) / 1000.0
-        
-        # --- 3. Second pass: Apply scaling and generate robot poses ---
-        all_robot_paths = []
+        local_w_mm = svg_width * scale_factor
+        local_h_mm = svg_height * scale_factor
+        scaled_width_m = (local_w_mm * placement.scale) / 1000.0
+        scaled_height_m = (local_h_mm * placement.scale) / 1000.0
+
+        doc = minidom.parse(file_path)
         supported_tags = ['path', 'polyline', 'polygon', 'line']
         elements = []
         for tag in supported_tags:
@@ -181,53 +212,35 @@ def parse_svg(
         if not elements:
             return [], 0, 0
 
-        angle_rad = math.radians(rotation_angle + 45)
-        cos_a = math.cos(angle_rad)
-        sin_a = math.sin(angle_rad)
-            
+        all_robot_paths = []
         for el in elements:
             subpaths = _get_points_from_element(el)
             for path_points in subpaths:
                 robot_path = []
                 for point in path_points:
-                    # Scale the point relative to the SVG's own origin
+                    # Scale the point relative to the SVG's own origin (local mm frame).
                     scaled_x = (point[0] - min_x_svg) * scale_factor
                     scaled_y = (point[1] - min_y_svg) * scale_factor
-                    
-                    # Convert from mm to meters
-                    x_offset_m = scaled_x / 1000.0
-                    y_offset_m = scaled_y / 1000.0
 
-                    # --- 4. Apply corner logic to position the drawing ---
-                    # The robot's Y-axis is inverted relative to SVG's Y-axis.
-                    # We define the drawing's top-left point in robot coordinates.
-                    if corner == "Top Left":
-                        origin_x, origin_y = start_x, start_y
-                    elif corner == "Top Right":
-                        origin_x, origin_y = start_x - scaled_width_m, start_y
-                    elif corner == "Bottom Left":
-                        origin_x, origin_y = start_x, start_y + scaled_height_m
-                    elif corner == "Bottom Right":
-                        origin_x, origin_y = start_x - scaled_width_m, start_y + scaled_height_m
-                    elif corner == "Center":
-                        origin_x, origin_y = start_x - scaled_width_m / 2, start_y + scaled_height_m / 2
-                    else: # Default to Top Left
-                        origin_x, origin_y = start_x, start_y
+                    # Place within the canvas: scale+rotate about the drawing's
+                    # own center (free, continuous Placement), then translate
+                    # that center to its canvas-local position.
+                    cx_mm, cy_mm = place_point_mm(scaled_x, scaled_y, local_w_mm, local_h_mm, placement)
 
-                    x = origin_x + x_offset_m
-                    y = origin_y - y_offset_m
+                    # Anchor the canvas to home via `corner`, invert Y (SVG is
+                    # Y-down), and apply the combined mount + canvas-rotation
+                    # physical-setup rotation.
+                    x, y = canvas_mm_to_robot_xy(
+                        cx_mm, cy_mm, start_x, start_y, canvas_width_mm, canvas_height_mm,
+                        corner, canvas_rotation_deg, apply_mount=apply_mount_offset)
 
-                    # --- 5. Apply rotation around the home point ---
-                    x_rotated = start_x + (x - start_x) * cos_a - (y - start_y) * sin_a
-                    y_rotated = start_y + (x - start_x) * sin_a + (y - start_y) * cos_a
-                        
-                    z = start_z if not dry_run else start_z + safe_z_offset # Lift pen for dry run
-                    robot_path.append((x_rotated, y_rotated, z, rx, ry, rz))
+                    z = start_z if not dry_run else start_z + safe_z_offset  # Lift pen for dry run
+                    robot_path.append((x, y, z, rx, ry, rz))
                 if robot_path:
                     all_robot_paths.append(robot_path)
 
         return all_robot_paths, scaled_width_m, scaled_height_m
-        
+
     except Exception as e:
         print(f"Error parsing SVG file '{file_path}': {e}")
         import traceback

@@ -3,7 +3,6 @@
 import os
 import gc
 import json
-import math
 import time
 import threading
 
@@ -11,10 +10,12 @@ import dearpygui.dearpygui as dpg
 
 from robot.ur10_controller import UR10Controller, SAFE_Z_OFFSET, RobotStatus
 from robot.svg_parser import parse_svg
+from robot.placement import Placement, undo_mount_rotation, canvas_corner_points_robot
 
 from .tabbase import BaseTab
 from .bridge import EventBridge
-from .canvas import PreviewCanvas, bounds_of, svg_to_items, detect_dots
+from .canvas import PreviewCanvas, bounds_of, detect_dots
+from .placement_gizmo import PlacementGizmo
 from .theme import (section, make_button_theme, TABBAR_H, INK,
                     C_CONNECT, C_START, C_PAUSE, C_STOP)
 
@@ -41,11 +42,12 @@ class UR10Tab(BaseTab):
         self.is_dots = False
         self._speed_control = None
         self._plot_home = (0.0, 0.0)
-        self._plot_unrot = 0.0
+        self._plot_canvas_rotation = 0
 
-        self.svg = PreviewCanvas("ur10_svg", flip_y=False)
+        self.gizmo = PlacementGizmo("ur10_svg")
+        self.gizmo.on_change = self._on_gizmo_change
         self.rt = PreviewCanvas("ur10_rt", flip_y=True)
-        self.canvases = [self.svg, self.rt]
+        self.canvases = [self.gizmo, self.rt]
 
         self.demo_thread = None
         self.demo_stop = threading.Event()
@@ -102,7 +104,7 @@ class UR10Tab(BaseTab):
                     dpg.add_button(label="Stop", tag="ur10_btn_demo_stop", width=-1,
                                    callback=self.stop_demo)
 
-                section("Placement")
+                section("Canvas Setup")
                 dpg.add_input_text(tag="ur10_home_display", default_value="Home: not set",
                                    width=-1, readonly=True)
                 dpg.add_button(label="Set Home to Current Position", tag="ur10_btn_sethome",
@@ -111,19 +113,34 @@ class UR10Tab(BaseTab):
                     dpg.add_text("Corner")
                     dpg.add_combo(("Top Left", "Top Right", "Bottom Left", "Bottom Right"),
                                   default_value="Top Left", tag="ur10_corner", width=-1,
-                                  callback=self._save_placement)
+                                  callback=self._save_config)
                 with dpg.group(horizontal=True):
-                    dpg.add_text("Rotation")
+                    dpg.add_text("Canvas Rotation")
                     dpg.add_combo(("0", "-90", "90", "180"), default_value="90",
                                   tag="ur10_rotation", width=90,
-                                  callback=self._save_placement)
-
-                section("Canvas")
+                                  callback=self._save_config)
                 with dpg.group(horizontal=True):
                     dpg.add_text("Width mm")
-                    dpg.add_input_text(tag="ur10_canvas_w", default_value="297", width=70)
+                    dpg.add_input_text(tag="ur10_canvas_w", default_value="297", width=70,
+                                       callback=self._on_canvas_size_changed)
                     dpg.add_text("Height mm")
-                    dpg.add_input_text(tag="ur10_canvas_h", default_value="210", width=70)
+                    dpg.add_input_text(tag="ur10_canvas_h", default_value="210", width=70,
+                                       callback=self._on_canvas_size_changed)
+
+                section("Placement")
+                dpg.add_input_float(label="Scale", tag="ur10_place_scale", default_value=1.0,
+                                    min_value=0.02, min_clamped=True, width=110, step=0,
+                                    format="%.3f", on_enter=True, callback=self._on_placement_field_changed)
+                dpg.add_input_float(label="Rotation (deg)", tag="ur10_place_rotation", default_value=0.0,
+                                    width=110, step=0, format="%.1f", on_enter=True,
+                                    callback=self._on_placement_field_changed)
+                dpg.add_input_float(label="Offset X (mm)", tag="ur10_place_x", default_value=0.0,
+                                    width=110, step=0, format="%.1f", on_enter=True,
+                                    callback=self._on_placement_field_changed)
+                dpg.add_input_float(label="Offset Y (mm)", tag="ur10_place_y", default_value=0.0,
+                                    width=110, step=0, format="%.1f", on_enter=True,
+                                    callback=self._on_placement_field_changed)
+                dpg.add_button(label="Fit to Canvas", width=-1, callback=self._fit_to_canvas)
 
                 section("Motion")
                 dpg.add_slider_float(label="Speed (m/s)", tag="ur10_speed", width=-110,
@@ -139,7 +156,7 @@ class UR10Tab(BaseTab):
             with dpg.child_window(tag=self.preview_tag, width=-1, no_scrollbar=True):
                 with dpg.tab_bar(tag="ur10_preview_tabs"):
                     with dpg.tab(label="SVG Preview", tag="ur10_tab_svg"):
-                        self.svg.build()
+                        self.gizmo.build()
                     with dpg.tab(label="Real-time Drawing", tag="ur10_tab_rt"):
                         self.rt.build()
 
@@ -213,13 +230,14 @@ class UR10Tab(BaseTab):
     def _config_path(self):
         return os.path.join(_project_root(), "home_config.json")
 
-    def _save_placement(self, *args):
-        """Persist Corner + Rotation (and the current home pose) to
-        home_config.json so the placement survives a relaunch.
+    def _save_config(self, *args):
+        """Persist Corner + Canvas Rotation + Canvas W/H + the free drawing
+        Placement (and the current home pose) to home_config.json.
 
-        Fires whenever the Corner/Rotation dropdowns change and when Set Home
-        writes the pose. It read-modify-writes the existing file so the pose is
-        never dropped when only a dropdown changed.
+        Fires whenever the Corner/Canvas Rotation dropdowns or a Canvas W/H
+        field change, on Set Home, and (debounced) on every placement-field
+        edit or gizmo drag-release. Read-modify-writes the existing file so
+        the pose is never dropped when only one setting changed.
         """
         cfg = {}
         try:
@@ -231,6 +249,11 @@ class UR10Tab(BaseTab):
             cfg["pose"] = self.home_pose
         cfg["corner"] = dpg.get_value("ur10_corner")
         cfg["rotation"] = dpg.get_value("ur10_rotation")
+        cfg["canvas_w_mm"] = self.gizmo.canvas_w_mm
+        cfg["canvas_h_mm"] = self.gizmo.canvas_h_mm
+        p = self.gizmo.placement
+        cfg["placement"] = {"scale": p.scale, "rotation_deg": p.rotation_deg,
+                            "center_x_mm": p.center_x_mm, "center_y_mm": p.center_y_mm}
         try:
             with open(self._config_path(), "w") as f:
                 json.dump(cfg, f)
@@ -246,7 +269,7 @@ class UR10Tab(BaseTab):
             self.log("Could not read current pose.")
             return
         self.home_pose = pose
-        self._save_placement()
+        self._save_config()
         dpg.set_value("ur10_home_display", ", ".join(f"{v:.3f}" for v in pose))
         self.log("Home set and saved to home_config.json.")
 
@@ -263,16 +286,77 @@ class UR10Tab(BaseTab):
         self.home_pose = cfg.get("pose")
         corner = cfg.get("corner", "Bottom Left")
         rotation = str(cfg.get("rotation", "90"))
-        # Restore placement independent of the pose, so Corner/Rotation persist
-        # even if Home was never set on this machine.
+        # Restore placement independent of the pose, so Corner/Canvas Rotation
+        # persist even if Home was never set on this machine.
         dpg.set_value("ur10_corner", corner)
         dpg.set_value("ur10_rotation", rotation)
+
+        canvas_w = float(cfg.get("canvas_w_mm", 297.0))
+        canvas_h = float(cfg.get("canvas_h_mm", 210.0))
+        dpg.set_value("ur10_canvas_w", f"{canvas_w:g}")
+        dpg.set_value("ur10_canvas_h", f"{canvas_h:g}")
+        self.gizmo.set_canvas_size(canvas_w, canvas_h)
+
+        placement_cfg = cfg.get("placement")
+        if placement_cfg:
+            placement = Placement(placement_cfg["scale"], placement_cfg["rotation_deg"],
+                                  placement_cfg["center_x_mm"], placement_cfg["center_y_mm"])
+        else:
+            # Old config format (no "placement" key yet) -- reset to Fit to
+            # Canvas. pose/corner/rotation (the physical-setup facts) are
+            # preserved unchanged above; only the free placement is new.
+            placement = Placement.fit_to_canvas(canvas_w, canvas_h)
+        self.gizmo.set_placement(placement)
+        self._sync_placement_fields()
+
         if self.home_pose:
             dpg.set_value("ur10_home_display",
                           ", ".join(f"{v:.3f}" for v in self.home_pose))
             self.log(f"Loaded home from home_config.json ({corner}, rot {rotation}).")
         else:
             self.log(f"Loaded placement ({corner}, rot {rotation}); home pose not set.")
+
+    # ------------------------------------------------------------------ #
+    # Placement: gizmo <-> numeric field sync
+    # ------------------------------------------------------------------ #
+    def _sync_placement_fields(self):
+        p = self.gizmo.placement
+        w, h = self.gizmo.canvas_w_mm, self.gizmo.canvas_h_mm
+        dpg.set_value("ur10_place_scale", p.scale)
+        dpg.set_value("ur10_place_rotation", p.rotation_deg)
+        dpg.set_value("ur10_place_x", p.center_x_mm - w / 2.0)
+        dpg.set_value("ur10_place_y", p.center_y_mm - h / 2.0)
+
+    def _on_gizmo_change(self, placement):
+        """Live drag updates: sync the numeric fields (dpg.set_value does not
+        itself fire callbacks, so this can't re-enter _on_placement_field_changed)
+        and persist (debounced to once per frame by the config-save being cheap)."""
+        self._sync_placement_fields()
+        self._save_config()
+
+    def _on_placement_field_changed(self, *args):
+        w, h = self.gizmo.canvas_w_mm, self.gizmo.canvas_h_mm
+        self.gizmo.set_placement(Placement(
+            scale=max(0.02, dpg.get_value("ur10_place_scale")),
+            rotation_deg=dpg.get_value("ur10_place_rotation"),
+            center_x_mm=w / 2.0 + dpg.get_value("ur10_place_x"),
+            center_y_mm=h / 2.0 + dpg.get_value("ur10_place_y"),
+        ))
+        self._save_config()
+
+    def _fit_to_canvas(self):
+        self.gizmo.fit_to_canvas()
+        self._sync_placement_fields()
+        self._save_config()
+
+    def _on_canvas_size_changed(self, *args):
+        try:
+            w_mm, h_mm = self._read_canvas_mm()
+        except ValueError:
+            return
+        self.gizmo.set_canvas_size(w_mm, h_mm)
+        self._sync_placement_fields()
+        self._save_config()
 
     # ------------------------------------------------------------------ #
     # File / preview / demo
@@ -306,18 +390,22 @@ class UR10Tab(BaseTab):
             self.log("No SVG selected to preview.")
             return
         try:
-            items, bounds, is_dots = svg_to_items(path)
+            ok, is_dots = self.gizmo.load_svg(path)
         except Exception as exc:
             self.log(f"Error reading SVG: {exc}")
             return
-        if bounds is None:
+        if not ok:
             self.log("SVG contained no drawable geometry.")
             return
         self.is_dots = is_dots
-        self.svg.set_items(items, bounds)
+        self._sync_placement_fields()
+        self._save_config()
         dpg.set_value("ur10_preview_tabs", "ur10_tab_svg")
         self.log(f"Preview - detected {'dithered dots' if is_dots else 'line art'} "
-                 f"({len(items)} elements).")
+                 f"({len(self.gizmo.local_polylines)} elements, "
+                 f"{self.gizmo.local_w_mm:.1f}x{self.gizmo.local_h_mm:.1f} mm on a "
+                 f"{self.gizmo.canvas_w_mm:g}x{self.gizmo.canvas_h_mm:g} mm canvas). "
+                 f"Placement reset to Fit to Canvas.")
 
     def _read_canvas_mm(self):
         return float(dpg.get_value("ur10_canvas_w")), float(dpg.get_value("ur10_canvas_h"))
@@ -336,10 +424,14 @@ class UR10Tab(BaseTab):
             return
         corner = dpg.get_value("ur10_corner")
         hx, hy, hz, rx, ry, rz = self.home_pose or DEFAULT_HOME
-        # Upright preview: cancel parse_svg's baked-in +45 mount offset.
+        # Upright preview: cancel both the mount offset and Canvas Rotation
+        # together (apply_mount_offset=False), matching the gizmo's on-screen
+        # placement exactly, independent of physical setup.
         paths, w_m, h_m = parse_svg(path, hx, hy, hz, rx, ry, rz, w_mm, h_mm,
                                     dry_run=False, corner=corner,
-                                    safe_z_offset=SAFE_Z_OFFSET, rotation_angle=-45)
+                                    safe_z_offset=SAFE_Z_OFFSET,
+                                    placement=self.gizmo.placement,
+                                    apply_mount_offset=False)
         if not paths:
             self.log("parse_svg produced no paths.")
             return
@@ -406,16 +498,18 @@ class UR10Tab(BaseTab):
         hx, hy, hz, rx, ry, rz = self.home_pose
         paths, w_m, h_m = parse_svg(path, hx, hy, hz, rx, ry, rz, w_mm, h_mm,
                                     dry_run, corner, safe_z_offset=SAFE_Z_OFFSET,
-                                    rotation_angle=rotation)
+                                    canvas_rotation_deg=rotation,
+                                    placement=self.gizmo.placement,
+                                    apply_mount_offset=True)
         if not paths:
             self.log("Could not parse SVG path.")
             return
         self.is_dots = detect_dots(paths, _path_is_dot)
-        # The physical path is rotated (rotation + 45) about home to match the
-        # robot's diagonal mount. Un-rotate for the virtual canvas so it shows
-        # the drawing upright (same as Demo Draw), independent of the mounting.
+        # The physical path is rotated (Canvas Rotation + the fixed mount
+        # offset) about home. Un-rotate for the virtual canvas so it shows the
+        # drawing upright (same as Demo Draw), independent of the mounting.
         self._plot_home = (hx, hy)
-        self._plot_unrot = math.radians(-(rotation + 45))
+        self._plot_canvas_rotation = rotation
         disp_pts = [self._to_display(p[0], p[1]) for pa in paths for p in pa]
         self.rt.set_bounds(bounds_of(disp_pts))
         dpg.set_value("ur10_preview_tabs", "ur10_tab_rt")
@@ -473,30 +567,16 @@ class UR10Tab(BaseTab):
         except ValueError:
             self.log("Canvas width/height must be numbers.")
             return
-        w, h = w_mm / 1000.0, h_mm / 1000.0
         corner = dpg.get_value("ur10_corner")
         rotation = int(dpg.get_value("ur10_rotation"))
         accel = dpg.get_value("ur10_accel")
         speed = dpg.get_value("ur10_speed")
         hx, hy, hz, hrx, hry, hrz = self.home_pose
         safe_z = hz + SAFE_Z_OFFSET
-        if corner == "Top Left":
-            seq = [(hx, hy), (hx + w, hy), (hx + w, hy - h), (hx, hy - h), (hx, hy)]
-        elif corner == "Top Right":
-            seq = [(hx, hy), (hx, hy - h), (hx - w, hy - h), (hx - w, hy), (hx, hy)]
-        elif corner == "Bottom Left":
-            seq = [(hx, hy), (hx, hy + h), (hx + w, hy + h), (hx + w, hy), (hx, hy)]
-        else:  # Bottom Right
-            seq = [(hx, hy), (hx - w, hy), (hx - w, hy + h), (hx, hy + h), (hx, hy)]
-        ang = math.radians(rotation + 45)
-        cos_a, sin_a = math.cos(ang), math.sin(ang)
 
-        def rot(p):
-            px, py = p
-            return (hx + (px - hx) * cos_a - (py - hy) * sin_a,
-                    hy + (px - hx) * sin_a + (py - hy) * cos_a)
-
-        poses = [(*rot(p), safe_z, hrx, hry, hrz) for p in seq]
+        corners = canvas_corner_points_robot(hx, hy, w_mm, h_mm, corner,
+                                             canvas_rotation_deg=rotation, apply_mount=True)
+        poses = [(*p, safe_z, hrx, hry, hrz) for p in corners]
         self.log("Checking canvas corners...")
         threading.Thread(target=self.controller.execute_move_sequence,
                          args=(poses, speed, accel), daemon=True).start()
@@ -506,11 +586,9 @@ class UR10Tab(BaseTab):
     # ------------------------------------------------------------------ #
     def _to_display(self, x, y):
         """Un-rotate a robot-space point back to the canonical (upright) canvas
-        frame by inverting the (rotation + 45) mount rotation about home."""
+        frame by inverting the Canvas Rotation + mount rotation about home."""
         hx, hy = self._plot_home
-        c, s = math.cos(self._plot_unrot), math.sin(self._plot_unrot)
-        return (hx + (x - hx) * c - (y - hy) * s,
-                hy + (x - hx) * s + (y - hy) * c)
+        return undo_mount_rotation(x, y, hx, hy, canvas_rotation_deg=self._plot_canvas_rotation)
 
     def _on_draw_line(self, value):
         current, nxt = value
@@ -535,6 +613,7 @@ class UR10Tab(BaseTab):
         # Live speed control while a plot streams.
         if self._speed_control is not None:
             self._speed_control[0] = dpg.get_value("ur10_speed")
+        self.gizmo.on_frame()
 
 
 def _path_is_dot(p):
