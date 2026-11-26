@@ -51,3 +51,42 @@ def test_body_row_order_is_date_coords_name_address():
         "Mount Hamilton Road",
         "Santa Clara County, California",
     ]
+
+
+def _road(length_m=2345.0):
+    from shapely.geometry import LineString
+
+    from road_outline_extracter.models import ExtractedRoad
+
+    return ExtractedRoad(
+        line_wgs84=LineString([(0, 0), (0.01, 0.01)]),
+        line_utm=LineString([(0, 0), (1000, 1000)]),
+        utm_epsg=32610, length_m=length_m)
+
+
+def test_distance_shares_the_coordinates_line():
+    meta = RoadMetadata(real_name="Mount Hamilton Road", date_first_skated="2021-06-01",
+                        start=LatLon(37.3415325, -121.6429004))
+    cfg = LabelConfig(enabled=True, show_name=True, show_coords=True, show_date=True,
+                      show_distance=True)
+    rows = [r.text for r in label.build_rows(meta, _road(), cfg)]
+    assert rows == [
+        "2021-06-01",
+        "37°20'29.5\"N 121°38'34.4\"W | 2.3 km / 1.5 mi",   # coords + distance, one row
+        "Mount Hamilton Road",
+    ]
+
+
+def test_distance_stands_alone_without_coords():
+    meta = RoadMetadata(start=LatLon(37.3415325, -121.6429004))
+    cfg = LabelConfig(enabled=True, show_name=False, show_date=False,
+                      show_coords=False, show_distance=True)
+    assert [r.text for r in label.build_rows(meta, _road(), cfg)] == ["2.3 km / 1.5 mi"]
+
+
+def test_coords_stand_alone_without_distance():
+    meta = RoadMetadata(start=LatLon(37.3415325, -121.6429004))
+    cfg = LabelConfig(enabled=True, show_name=False, show_date=False,
+                      show_coords=True, show_distance=False)
+    assert [r.text for r in label.build_rows(meta, _road(), cfg)] == \
+        ["37°20'29.5\"N 121°38'34.4\"W"]

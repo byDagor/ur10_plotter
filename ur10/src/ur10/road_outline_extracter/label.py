@@ -8,10 +8,9 @@ form a block anchored at the user's chosen position (a corner or center):
     ......... <nickname> .........        (canvas top-center, the title)
 
     <date skated>                         <- this block is anchored + nudgeable
-    <start coords, DMS>                      (where the run begins)
+    <start coords, DMS> | <road length>      (one row; either stands alone)
     <real name>
     <address>                                (optional, reverse-geocoded)
-    <road length>
     <descent m / ft>                         (optional, from the DEM profile)
     <max grade %>                            (optional, from the DEM profile)
 
@@ -47,6 +46,9 @@ from .models import ExtractedRoad, LabelConfig, LatLon, RoadMetadata
 
 # The nickname title is drawn this much larger than the body text.
 NICKNAME_SIZE_BONUS_MM = 2.0
+
+# Joins the start coordinates and the road length when both share one line.
+COORD_DISTANCE_SEP = " | "
 
 # Anchor presets -> (horizontal, vertical) fraction of the usable area, in the
 # y-*down* canvas frame: (0, 0) is top-left, (1, 1) is bottom-right.
@@ -105,8 +107,9 @@ def build_rows(
     """Assemble the label's rows, in display order, from the selected fields.
 
     The nickname is the title (``size_mm`` + a fixed bonus), pinned to the canvas
-    top-center; everything else is body text at ``size_mm``. The coordinates row
-    is the run's start point only, in degrees-minutes-seconds.
+    top-center; everything else is body text at ``size_mm``. The start coordinates
+    (DMS, start point only) and the road length share one line, each shown only if
+    its field is on.
     """
     base = config.size_mm
     rows: list[RowSpec] = []
@@ -116,15 +119,19 @@ def build_rows(
                             base + NICKNAME_SIZE_BONUS_MM, is_title=True))
     if config.show_date and metadata.date_first_skated:
         rows.append(RowSpec(metadata.date_first_skated.strip(), base))
+    # Start coordinates and road length share one line (either may be off alone).
+    coord_distance: list[str] = []
     if config.show_coords and metadata.start:
-        rows.append(RowSpec(format_dms(metadata.start), base))
+        coord_distance.append(format_dms(metadata.start))
+    if config.show_distance and road is not None:
+        km = road.length_m / 1000
+        coord_distance.append(f"{km:.1f} km / {km * 0.621:.1f} mi")
+    if coord_distance:
+        rows.append(RowSpec(COORD_DISTANCE_SEP.join(coord_distance), base))
     if config.show_name and metadata.real_name:
         rows.append(RowSpec(metadata.real_name.strip(), base))
     if config.show_address and metadata.address:
         rows.append(RowSpec(metadata.address.strip(), base))
-    if config.show_distance and road is not None:
-        km = road.length_m / 1000
-        rows.append(RowSpec(f"{km:.1f} km / {km * 0.621:.1f} mi", base))
     if config.show_elevation_loss and road is not None and road.elevation_loss_m is not None:
         m = road.elevation_loss_m
         rows.append(RowSpec(f"{m:.0f} m / {m * 3.281:.0f} ft descent", base))

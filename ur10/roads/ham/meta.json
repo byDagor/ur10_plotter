@@ -1,14 +1,15 @@
 {
   "nickname": "Ham",
-  "real_name": "Mount Hmilton Road",
-  "date_first_skated": "2026-06-02",
+  "real_name": null,
+  "date_first_skated": "January 15, 2022",
+  "address": "Mt Hamilton Rd, Mount Hamilton, California, USA",
   "start": {
     "lat": 37.33725032714077,
     "lon": -121.6441333293915
   },
   "finish": {
-    "lat": 37.352300490648375,
-    "lon": -121.61386728286745
+    "lat": 37.323669,
+    "lon": -121.669777
   },
-  "created_at": "2026-07-09T21:46:45"
+  "created_at": "2026-11-26T09:20:41"
 }

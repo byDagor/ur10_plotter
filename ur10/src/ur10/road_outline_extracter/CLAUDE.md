@@ -52,8 +52,9 @@ free user parameter, never hardcoded.
   `plan`/`place_centerline` are given the label's `obstacles`.
 - `label.py` — optional metadata label. The **nickname** is a title pinned to
   the **canvas top-center** (+2 mm); the rest form an anchored, nudgeable block:
-  **date** / **start coords in DMS** (`37°20'29.5"N 121°38'34.4"W`, start point
-  only — `format_dms`) / **real name** / **address** / **road length** / stats. Any field toggles off. Lines wider than the canvas minus the margins
+  **date** / **start coords in DMS + road length on one row** (`37°20'29.5"N
+  121°38'34.4"W | 10.1 km / 6.3 mi`, start point only — `format_dms`; either field
+  stands alone) / **real name** / **address** / descent / max grade. Any field toggles off. Lines wider than the canvas minus the margins
   **word-wrap** onto extra lines (`render_rows(..., max_width_mm)`; a single word
   that's still too wide is hard-broken; a wrapped title stacks downward from the
   top; the tab includes the wrap width in its glyph-cache key). Emits
