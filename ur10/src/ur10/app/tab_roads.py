@@ -30,7 +30,7 @@ from .dialogs import save_file
 from .tab_text import FONTS
 from .util import project_root
 from .theme import (section, make_button_theme, SIDEBAR_W, INK, PAPER_EDGE,
-                    TEXT_DIM, C_START, C_CONNECT)
+                    TEXT_DIM, C_START, C_CONNECT, C_STOP)
 
 
 class RoadsTab(BaseTab):
@@ -261,16 +261,24 @@ class RoadsTab(BaseTab):
         dpg.set_value("roads_address", address)
         self.log(f"Address: {address}")
 
+    def _set_status(self, msg, color=TEXT_DIM):
+        """Show a one-line status under the Extract button (red = problem)."""
+        dpg.set_value("roads_extract_info", msg)
+        dpg.configure_item("roads_extract_info", color=color)
+
     def extract(self):
         start = LatLon.parse(dpg.get_value("roads_start"))
         finish = LatLon.parse(dpg.get_value("roads_finish"))
         if start is None or finish is None:
-            self.log("Enter valid 'lat, lon' for both drop-in and finish "
-                     "(e.g. 37.3415, -121.6429).")
+            msg = ("Enter valid 'lat, lon' for both drop-in and finish "
+                   "(e.g. 37.3415, -121.6429).")
+            self.log(msg)
+            self._set_status(msg, C_STOP)
             return
         network = dpg.get_value("roads_network")
         self._start, self._finish = start, finish
         dpg.configure_item("roads_btn_extract", enabled=False, label="Extracting...")
+        self._set_status(f"Downloading OSM data and routing ({network})...")
         self.log(f"Downloading OSM data and routing ({network})... this can take a while.")
         threading.Thread(target=self._extract_worker,
                          args=(start, finish, network), daemon=True).start()
@@ -301,6 +309,7 @@ class RoadsTab(BaseTab):
         dpg.configure_item("roads_btn_extract", enabled=True, label="Extract Road")
         if err is not None:
             self.log(f"Extraction failed: {err}")
+            self._set_status(f"Extraction failed: {err}", C_STOP)
             return
         self.road = road
         self._set_extract_info(road)
@@ -319,7 +328,7 @@ class RoadsTab(BaseTab):
             info += f" - {road.elevation_loss_m:.0f} m descent"
         if road.max_grade_pct is not None:
             info += f" - {road.max_grade_pct:.0f}% max grade"
-        dpg.set_value("roads_extract_info", info)
+        self._set_status(info)   # back to the normal (dim) colour on success
 
     # ------------------------------------------------------------------ #
     # Saved runs (roads/<slug>/)

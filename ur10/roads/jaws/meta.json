@@ -1,0 +1,15 @@
+{
+  "nickname": "Jaws",
+  "real_name": null,
+  "date_first_skated": "October 16, 2023",
+  "address": "Jamison Creek Rd, Boulder Creek, California, USA",
+  "start": {
+    "lat": 37.141977,
+    "lon": -122.187266
+  },
+  "finish": {
+    "lat": 37.148012,
+    "lon": -122.162307
+  },
+  "created_at": "2026-11-26T14:00:27"
+}

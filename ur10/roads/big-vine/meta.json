@@ -1,0 +1,15 @@
+{
+  "nickname": "Big Vine",
+  "real_name": null,
+  "date_first_skated": "June 25, 2025",
+  "address": "Montevina Road, Santa Clara County, California, USA",
+  "start": {
+    "lat": 37.213095,
+    "lon": -122.023279
+  },
+  "finish": {
+    "lat": 37.203302,
+    "lon": -122.00289
+  },
+  "created_at": "2026-11-26T13:14:08"
+}
