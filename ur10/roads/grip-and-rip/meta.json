@@ -1,8 +1,8 @@
 {
   "nickname": "Grip and Rip",
-  "real_name": "Ma-10, Escorca, Serra de",
-  "date_first_skated": null,
-  "address": "Tramuntana, Illes Balears, Espana",
+  "real_name": "Ma-10, Escorca, Serra de Tramuntana, Illes Balears, Espa\u00f1a",
+  "date_first_skated": "August 14, 2026",
+  "address": null,
   "start": {
     "lat": 39.86906,
     "lon": 2.925002
@@ -11,5 +11,5 @@
     "lat": 39.868422,
     "lon": 2.952312
   },
-  "created_at": "2026-08-04T22:25:41"
+  "created_at": "2026-11-24T23:31:21"
 }

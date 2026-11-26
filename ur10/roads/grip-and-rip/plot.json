@@ -1,7 +1,7 @@
 {
-  "canvas_w_mm": 95.0,
-  "canvas_h_mm": 150.0,
-  "margin_mm": 7.0,
+  "canvas_w_mm": 140.0,
+  "canvas_h_mm": 216.0,
+  "margin_mm": 10.0,
   "pen_width_mm": 0.699999988079071,
   "stroke_count": 1,
   "stroke_offset_mm": 0.6499999761581421,

@@ -1,0 +1,15 @@
+{
+  "nickname": "Rollin' on the Res'",
+  "real_name": null,
+  "date_first_skated": "September 19th, 2025",
+  "address": "6256 Pine Creek Rd, Hoopa, CA 95546",
+  "start": {
+    "lat": 41.114595,
+    "lon": -123.717607
+  },
+  "finish": {
+    "lat": 41.101206,
+    "lon": -123.711208
+  },
+  "created_at": "2026-11-26T00:27:18"
+}

@@ -1,4 +1,4 @@
-"""A minimal north compass drawn in the bottom-right corner of the canvas.
+"""A minimal north compass drawn in the top-right corner of the canvas.
 
 When the road is rotated to fit the page (``PlotConfig.rotation_deg``), north is
 no longer "up". This draws a small compass — a symmetric rhombus needle (two
@@ -23,6 +23,10 @@ import math
 
 from shapely.geometry import LineString
 
+# The compass sits this much closer to the corner than the page margin, so it
+# hugs the edge instead of floating in the road's margin box.
+CORNER_PULL_MM = 3.0
+
 
 def render(
     rotation_deg: float,
@@ -31,7 +35,7 @@ def render(
     inset_mm: float,
     radius_mm: float = 9.0,
 ) -> list[LineString]:
-    """Compass strokes (y-up mm) in the bottom-right corner. [] if size <= 0.
+    """Compass strokes (y-up mm) in the top-right corner. [] if size <= 0.
 
     ``radius_mm`` is the overall footprint radius from the center to the "N".
     """
@@ -39,9 +43,10 @@ def render(
     if r <= 0:
         return []
 
-    # Center: inset from the bottom-right corner by the margin + the footprint.
-    cx = canvas_w_mm - inset_mm - r
-    cy = inset_mm + r  # y-up: bottom is small y
+    # Center: inset from the top-right corner by the (pulled-in) margin + the footprint.
+    inset = max(inset_mm - CORNER_PULL_MM, 0.0)
+    cx = canvas_w_mm - inset - r
+    cy = canvas_h_mm - inset - r  # y-up: top is large y
 
     th = math.radians(rotation_deg)
     nx, ny = -math.sin(th), math.cos(th)   # north, after the road's CCW rotation

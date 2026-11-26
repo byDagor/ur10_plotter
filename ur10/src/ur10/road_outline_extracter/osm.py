@@ -15,13 +15,56 @@ Everything here works in WGS84 (degrees). Projection to meters happens in
 from __future__ import annotations
 
 import math
+from urllib.parse import urlparse
 
 import numpy as np
 import osmnx as ox
 import osmnx.routing
+import requests
+from osmnx._errors import ResponseStatusCodeError
 from shapely.geometry import LineString
 
 from .models import LatLon
+
+# Public Overpass API endpoints, tried in order (see download_graph). osmnx
+# downloads the OSM road graph from an Overpass server; every instance runs the
+# same open-source Overpass software over its own continuously-synced copy of the
+# OSM planet, so they return the same data and differ only in load and uptime.
+# osmnx's canonical default (overpass-api.de) is heavily used and frequently
+# overloaded, so we fall through to mirrors when it errors or times out rather
+# than failing the whole extraction. Reorder to change which server is tried first.
+#
+# CRITICAL: only list **full-planet** instances. A regional mirror (e.g.
+# overpass.osm.ch, which holds Europe only) *succeeds* with an empty result for a
+# road outside its extract, which surfaces as a bogus "no road data here" error
+# instead of falling through -- worse than the outage we're guarding against.
+# Each server below was checked to return ways for a California query, not just a
+# European one. (Verify a candidate before adding it; `out count;` is not enough,
+# it returns a zero-count element even when the region has no data.)
+OVERPASS_ENDPOINTS = (
+    "https://overpass-api.de/api",         # canonical default (load-managed, but busy)
+    "https://overpass.private.coffee/api",  # full planet
+    "https://overpass.kumi.systems/api",    # full planet
+)
+
+# Errors that mean "this server didn't give a usable response" -> try the next.
+# A connection drop/timeout is a requests error; a bad HTTP status (e.g. 502 Bad
+# Gateway from an overloaded server) is osmnx's ResponseStatusCodeError. We do
+# *not* fall back on InsufficientResponseError: that means the query genuinely
+# found no road data, which every mirror would answer identically.
+_SERVER_ERRORS = (requests.exceptions.RequestException, ResponseStatusCodeError)
+
+
+class OverpassUnavailable(RuntimeError):
+    """Raised when every Overpass endpoint failed (all down/overloaded/unreachable)."""
+
+    def __init__(self, endpoints: tuple[str, ...]) -> None:
+        hosts = ", ".join(urlparse(u).netloc for u in endpoints)
+        super().__init__(
+            f"Could not reach any OpenStreetMap Overpass server (tried {hosts}). "
+            "The map-data service is overloaded or down right now; wait a few "
+            "minutes and try again."
+        )
 
 
 def _bbox_center_and_radius(
@@ -61,8 +104,16 @@ def download_graph(
     ``network_type="drive"`` restricts to drivable roads, which keeps routing on
     the paved road and avoids shortcuts across footpaths/trails. Pass ``"all"``
     for spots that live on non-drivable ways.
+
+    The download is tried against each server in ``OVERPASS_ENDPOINTS`` in turn:
+    if one is down or overloaded (a connection timeout or a 5xx status) we move
+    on to the next, so a single flaky public server no longer fails the whole
+    extraction. ``OverpassUnavailable`` is raised only if *every* server fails;
+    a genuine "no road data here" (``InsufficientResponseError``) propagates
+    immediately, since another mirror would answer it identically.
     """
     center, radius_m = _bbox_center_and_radius(points, padding_m)
+
     # simplify=False for two reasons: (1) osmnx 2.1.0's simplification collapses
     # some sparse rural drive networks (e.g. Mount Hamilton Rd) to a single node,
     # and (2) the unsimplified graph keeps every OSM vertex, so the stitched
@@ -77,14 +128,41 @@ def download_graph(
     # to a distant road and routing a straight line. Keeping all components lets
     # the clicks snap to the real road, and because "drive" still omits the trail
     # shortcuts, the route then follows the road instead of cutting its switchbacks.
-    return ox.graph_from_point(
-        center,
-        dist=radius_m,
-        dist_type="bbox",
-        network_type=network_type,
-        simplify=False,
-        retain_all=True,
-    )
+    original_url = ox.settings.overpass_url
+    last_error: Exception | None = None
+    try:
+        for endpoint in OVERPASS_ENDPOINTS:
+            ox.settings.overpass_url = endpoint
+            try:
+                return ox.graph_from_point(
+                    center,
+                    dist=radius_m,
+                    dist_type="bbox",
+                    network_type=network_type,
+                    simplify=False,
+                    retain_all=True,
+                )
+            except _SERVER_ERRORS as exc:
+                last_error = exc  # this server is down/overloaded -> try the next
+        raise OverpassUnavailable(OVERPASS_ENDPOINTS) from last_error
+    finally:
+        ox.settings.overpass_url = original_url
+
+
+def undirected(graph):
+    """Undirected view of the road graph, so routing ignores travel direction.
+
+    We extract a road's *shape* to draw it, not to drive it, so a one-way tag --
+    or an edge OSM happened to record in only one direction -- must never block an
+    extraction. On the undirected graph, start -> finish routes along any physical
+    road connection, which a direction-aware shortest path can miss even when both
+    points sit on the same road. Real case: Pine Creek Rd (Hoopa, CA), whose
+    endpoints land in one connected component yet have **no** legal directed drive
+    path between them, so directed routing raises ``RouteNotFound`` while the
+    undirected route is a clean ~3.6 km line. For an ordinary two-way road the
+    undirected and directed routes are identical, so this changes nothing there.
+    """
+    return ox.convert.to_undirected(graph)
 
 
 def _nearest_node(graph, point: LatLon) -> int:
@@ -115,6 +193,9 @@ def route_nodes(
     Each clicked point is snapped to its nearest node, then consecutive pairs are
     joined by the shortest path. Waypoints let the caller force the true line
     where the shortest path would otherwise deviate from the road actually taken.
+
+    Pass an ``undirected`` graph (see :func:`undirected`) so one-way tags don't
+    block the route -- we're drawing the road, not driving it.
     """
     sequence = [start, *(waypoints or []), finish]
     node_ids = [_nearest_node(graph, p) for p in sequence]
@@ -176,6 +257,7 @@ class RouteNotFound(RuntimeError):
     def __init__(self, origin: int, dest: int) -> None:
         super().__init__(
             f"No route between nodes {origin} and {dest}. "
-            "The points may be on disconnected road networks, or the download "
-            "area was too small to connect them."
+            "The points sit on road segments that aren't physically connected in "
+            "the downloaded network: the linking road may be excluded by this "
+            "network type (try 'all'), or it lies outside the downloaded area."
         )

@@ -105,7 +105,7 @@ class LabelConfig:
     matching the plot nudge convention.
 
     A separate north ``compass`` (see ``compass.py``) can be toggled on; it is
-    pinned to the bottom-right corner and its needle tracks the plot rotation.
+    pinned to the top-right corner and its needle tracks the plot rotation.
     """
 
     enabled: bool = False

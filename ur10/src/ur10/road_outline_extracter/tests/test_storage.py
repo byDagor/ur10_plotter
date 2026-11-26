@@ -30,6 +30,11 @@ def test_slugify():
     assert storage.slugify("") == "road"
 
 
+def test_slugify_folds_accents():
+    assert storage.slugify("España") == "espana"
+    assert storage.slugify("Ma-2210, Pollença") == "ma-2210-pollenca"
+
+
 def test_slug_for_prefers_nickname():
     meta = RoadMetadata(nickname="The Lick Drop", real_name="Mount Hamilton Road")
     assert storage.slug_for(meta) == "the-lick-drop"

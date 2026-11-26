@@ -52,21 +52,36 @@ free user parameter, never hardcoded.
   `plan`/`place_centerline` are given the label's `obstacles`.
 - `label.py` — optional metadata label. The **nickname** is a title pinned to
   the **canvas top-center** (+2 mm); the rest form an anchored, nudgeable block:
-  **real name** / **road length** / **start + finish coords on one row** /
-  **date**. Any field toggles off. Emits
+  **date** / **start coords in DMS** (`37°20'29.5"N 121°38'34.4"W`, start point
+  only — `format_dms`) / **real name** / **address** / **road length** / stats. Any field toggles off. Lines wider than the canvas minus the margins
+  **word-wrap** onto extra lines (`render_rows(..., max_width_mm)`; a single word
+  that's still too wide is hard-broken; a wrapped title stacks downward from the
+  top; the tab includes the wrap width in its glyph-cache key). Emits
   single-stroke Hershey text (via vpype) as `LineString`s in the **same y-up mm
   space** as the road, so it merges straight into the stroke list. Three steps:
   `build_rows` (per-line text/size spec) -> `render_rows` (per-row vpype
   geometry; expensive, cached by the tab on rows+font) -> `place_rows` (stack +
   anchor + flip; cheap, re-run on every position/nudge/spacing edit).
+- `hershey.py` — single-line Hershey text layout used by `label.py`. vpype's
+  Hershey fonts are **ASCII-only** (96 glyphs) and its `text` command silently
+  skips anything else (so "España" would plot as "Espaa"), so this lays a line out
+  from vpype's own glyph tables (identical output for ASCII — pinned by a test
+  against vpype's `text` command) and composes the rest: NFKD-split an accented
+  letter into base + combining marks and draw each mark as strokes above/below the
+  base glyph (sized from the font's cap height, so it fits any Hershey font);
+  `¿`/`¡` are `?`/`!` rotated 180°; `°` (for DMS coords) is a small ring at cap height; `ß æ œ ø ł đ …` and typographic dashes/quotes
+  fall back to ASCII; anything else (CJK, emoji) is skipped. Reads vpype's private
+  `vpype.text._Font` for per-glyph advance widths (the public API doesn't expose them).
 - `compass.py` — optional minimal north compass (a symmetric rhombus needle + a
-  3-stroke "N", no ring) pinned to the bottom-right corner. Pure geometry, no
+  3-stroke "N", no ring) pinned to the top-right corner, `CORNER_PULL_MM` (3 mm)
+  closer to the edge than the page margin. Pure geometry, no
   font. Its needle points to
   `(-sin θ, cos θ)` in the y-up frame, i.e. where north lands after `layout`
   rotates the road CCW by `rotation_deg`, so it stays truthful under any rotation.
   Emits `LineString`s in the same y-up mm space, merged into the stroke list.
 - `svg.py` — millimeter SVG emission (flips y-up → SVG y-down).
-- `storage.py` — `roads/<slug>/` load/save, `slugify`, `road_dir`, `list_roads`.
+- `storage.py` — `roads/<slug>/` load/save, `slugify` (folds accents: "España" →
+  `espana`), `road_dir`, `list_roads`.
 
 ### UI
 The UI is the DPG **Roads** tab, [../app/tab_roads.py](../app/tab_roads.py)
@@ -87,11 +102,11 @@ Paste button.
 - **Metadata** (real name, nickname, date, coords) is stored and can be
   **optionally plotted** as a single-stroke Hershey label (`label.py` +
   `LabelConfig`): the nickname is a top-center title (+2 mm); the rest are an
-  anchored, nudgeable block (real name / road length / coords-on-one-row / date).
+  anchored, nudgeable block (real name / road length / start coords in DMS / date).
   Pick which fields to show, plus font, size, line spacing, corner anchor, and
   x/y nudge. Off by default; distance is a derived extra line.
 - **North compass** (`compass.py` + `LabelConfig.compass_*`): an optional
-  symmetric-diamond needle + "N" (no ring) in the bottom-right corner, whose
+  symmetric-diamond needle + "N" (no ring) in the top-right corner, whose
   needle tracks `rotation_deg` so north stays truthful when the road is spun to
   fit. Off by default.
 - **Capture**: two points (start + finish) — **not** multi-waypoint (see the
@@ -161,7 +176,7 @@ re-plot offline.
 ## Dependencies
 
 Runtime: `osmnx`, `geopandas`, `pyproj`, `shapely`, `numpy` (<2), plus `vpype`
-(only `label.py`, for Hershey text — the same dependency the vectorizer/Text tabs
+(only `hershey.py`, for Hershey glyph tables — the same dependency the vectorizer/Text tabs
 already use; imported lazily). Elevation (`elevation.py`) adds **no** dependency —
 it calls the Open-Topo-Data HTTP API over stdlib `urllib`. Shared with the parent app; no separate install.
 Python ≥ 3.11, managed by Poetry at the ur10 project level.

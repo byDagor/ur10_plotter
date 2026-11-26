@@ -7,15 +7,17 @@ form a block anchored at the user's chosen position (a corner or center):
 
     ......... <nickname> .........        (canvas top-center, the title)
 
+    <date skated>                         <- this block is anchored + nudgeable
+    <start coords, DMS>                      (where the run begins)
     <real name>
-    <address>                             (optional, reverse-geocoded)
-    <road length>                         <- this block is anchored + nudgeable
+    <address>                                (optional, reverse-geocoded)
+    <road length>
     <descent m / ft>                         (optional, from the DEM profile)
     <max grade %>                            (optional, from the DEM profile)
-    <start coords>  ->  <finish coords>      (both endpoints on one row)
-    <date skated>
 
-Any field can be toggled off. The label is produced as shapely LineStrings in
+Any field can be toggled off. A line wider than the canvas (minus the margins)
+wraps onto further lines at spaces, so long names and addresses stay in bounds.
+The label is produced as shapely LineStrings in
 the *same paper-millimeter, y-up space* as the laid-out road (see layout.py), so
 it flows through ``svg.render`` and the tab's preview exactly like the road
 strokes, and the robot plots it in one pass.
@@ -28,20 +30,20 @@ Rendering is split so the interactive preview stays cheap:
     place_rows(...)   -> stack the rows, anchor the block on the canvas, flip to
                          y-up (cheap; re-run on every position/nudge/spacing edit)
 
-``vpype`` is imported lazily so importing this module (and the Roads tab) stays
-light for callers that never draw a label.
+Text layout lives in ``hershey.py`` (vpype's Hershey glyph tables plus Latin
+diacritics such as n-tilde); ``vpype`` is imported lazily there so importing this
+module (and the Roads tab) stays light for callers that never draw a label.
 """
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 from shapely.geometry import LineString
 
-from .models import ExtractedRoad, LabelConfig, RoadMetadata
-
-# vpype stores geometry in CSS pixels (96 px == 1 inch == 25.4 mm).
-_PX_PER_MM = 96 / 25.4
+from .hershey import layout_line
+from .models import ExtractedRoad, LabelConfig, LatLon, RoadMetadata
 
 # The nickname title is drawn this much larger than the body text.
 NICKNAME_SIZE_BONUS_MM = 2.0
@@ -84,14 +86,27 @@ class RenderedRow:
     is_title: bool
 
 
+def _dms(value: float, positive: str, negative: str) -> str:
+    # Work in tenths of an arcsecond so rounding carries cleanly (59.96" -> next minute).
+    tenths = round(abs(value) * 36000)
+    degrees, rest = divmod(tenths, 36000)
+    minutes, sec10 = divmod(rest, 600)
+    return f"{degrees}°{minutes}'{sec10 / 10:.1f}\"{positive if value >= 0 else negative}"
+
+
+def format_dms(point: LatLon) -> str:
+    """``37°20'29.5"N 121°38'34.4"W`` for a point (seconds to 0.1", ~3 m)."""
+    return f"{_dms(point.lat, 'N', 'S')} {_dms(point.lon, 'E', 'W')}"
+
+
 def build_rows(
     metadata: RoadMetadata, road: ExtractedRoad | None, config: LabelConfig
 ) -> list[RowSpec]:
     """Assemble the label's rows, in display order, from the selected fields.
 
     The nickname is the title (``size_mm`` + a fixed bonus), pinned to the canvas
-    top-center; everything else is body text at ``size_mm``. Start/finish
-    coordinates share a single row.
+    top-center; everything else is body text at ``size_mm``. The coordinates row
+    is the run's start point only, in degrees-minutes-seconds.
     """
     base = config.size_mm
     rows: list[RowSpec] = []
@@ -99,6 +114,10 @@ def build_rows(
     if config.show_nickname and metadata.nickname:
         rows.append(RowSpec(metadata.nickname.strip(),
                             base + NICKNAME_SIZE_BONUS_MM, is_title=True))
+    if config.show_date and metadata.date_first_skated:
+        rows.append(RowSpec(metadata.date_first_skated.strip(), base))
+    if config.show_coords and metadata.start:
+        rows.append(RowSpec(format_dms(metadata.start), base))
     if config.show_name and metadata.real_name:
         rows.append(RowSpec(metadata.real_name.strip(), base))
     if config.show_address and metadata.address:
@@ -111,12 +130,6 @@ def build_rows(
         rows.append(RowSpec(f"{m:.0f} m / {m * 3.281:.0f} ft descent", base))
     if config.show_max_grade and road is not None and road.max_grade_pct is not None:
         rows.append(RowSpec(f"{road.max_grade_pct:.0f}% max grade", base))
-    if config.show_coords and metadata.start and metadata.finish:
-        s, f = metadata.start, metadata.finish
-        rows.append(RowSpec(
-            f"{s.lat:.4f}, {s.lon:.4f}  ->  {f.lat:.4f}, {f.lon:.4f}", base))
-    if config.show_date and metadata.date_first_skated:
-        rows.append(RowSpec(metadata.date_first_skated.strip(), base))
 
     return [r for r in rows if r.text]
 
@@ -127,20 +140,7 @@ def _render_line(text: str, font: str, size_mm: float):
     Returns (polylines, width, height) with the block's min corner at (0, 0),
     or None if the text produced no geometry.
     """
-    from vpype_cli import execute  # lazy: pulls in vpype
-
-    # vpype_cli evaluates %...% as an expression, so a literal percent (e.g. the
-    # "12% max grade" row) must be doubled; also swap inner double quotes so the
-    # double-quoted CLI arg stays intact.
-    safe = text.replace("%", "%%").replace('"', "'")
-    doc = execute(f'text -f "{font}" -s {size_mm}mm -p 0mm 0mm "{safe}"')
-
-    polylines: list[list[tuple[float, float]]] = []
-    for lc in doc.layers.values():
-        for arr in lc:
-            pts = [(p.real / _PX_PER_MM, p.imag / _PX_PER_MM) for p in arr]
-            if len(pts) >= 2:
-                polylines.append(pts)
+    polylines = [pl for pl in layout_line(text, font, size_mm) if len(pl) >= 2]
     if not polylines:
         return None
 
@@ -151,18 +151,63 @@ def _render_line(text: str, font: str, size_mm: float):
     return norm, max(xs) - min_x, max(ys) - min_y
 
 
-def render_rows(specs: list[RowSpec], font: str) -> list[RenderedRow] | None:
-    """Render each row's single-stroke geometry. None if nothing to draw."""
+def max_line_width(canvas_w_mm: float, inset_mm: float) -> float:
+    """Widest a label line may be: the canvas minus the margin on both sides."""
+    return max(canvas_w_mm - 2 * inset_mm, 0.0)
+
+
+def _wrap_text(text: str, font: str, size_mm: float, max_width_mm: float) -> list[str]:
+    """Greedy word-wrap ``text`` into lines whose drawn width is <= ``max_width_mm``.
+
+    Breaks at spaces; a single word wider than the limit is hard-broken between
+    characters. Runs of spaces inside a line are preserved.
+    """
+    def fits(s: str) -> bool:
+        r = _render_line(s, font, size_mm)
+        return r is None or r[1] <= max_width_mm
+
+    lines: list[str] = []
+    current = ""
+    for token in re.findall(r"\S+\s*", text):
+        if fits((current + token).rstrip()):
+            current += token
+            continue
+        if current:
+            lines.append(current.rstrip())
+            current = ""
+        word = token.rstrip()
+        while len(word) > 1 and not fits(word):
+            k = max((i for i in range(1, len(word)) if fits(word[:i])), default=1)
+            lines.append(word[:k])
+            word = word[k:]
+        current = word + token[len(token.rstrip()):]
+    if current.strip():
+        lines.append(current.rstrip())
+    return lines
+
+
+def render_rows(
+    specs: list[RowSpec], font: str, max_width_mm: float | None = None
+) -> list[RenderedRow] | None:
+    """Render each row's single-stroke geometry. None if nothing to draw.
+
+    A row wider than ``max_width_mm`` (if given and > 0) is wrapped onto several
+    lines, each becoming its own ``RenderedRow`` with the row's size and role.
+    """
+    wrap = max_width_mm is not None and max_width_mm > 0
     rendered: list[RenderedRow] = []
     for spec in specs:
         if not spec.text.strip() or spec.size_mm <= 0:
             continue
-        result = _render_line(spec.text, font, spec.size_mm)
-        if result is None:
-            continue
-        polylines, width, height = result
-        rendered.append(RenderedRow(polylines, spec.size_mm, width, height,
-                                    spec.is_title))
+        lines = (_wrap_text(spec.text, font, spec.size_mm, max_width_mm)
+                 if wrap else [spec.text])
+        for line in lines:
+            result = _render_line(line, font, spec.size_mm)
+            if result is None:
+                continue
+            polylines, width, height = result
+            rendered.append(RenderedRow(polylines, spec.size_mm, width, height,
+                                        spec.is_title))
     return rendered or None
 
 
@@ -173,6 +218,19 @@ def _emit_row(row: RenderedRow, tx: float, ty: float,
         LineString([(tx + x, canvas_h_mm - (ty + y)) for x, y in pl])
         for pl in row.polylines
     ]
+
+
+def _stack(rows: list[RenderedRow], line_spacing: float) -> tuple[list[float], float, float]:
+    """Top offset of each row when stacked top-to-top by ``size_mm * line_spacing``.
+
+    Returns (tops, block_w, block_h).
+    """
+    tops: list[float] = []
+    y = 0.0
+    for r in rows:
+        tops.append(y)
+        y += r.size_mm * line_spacing
+    return tops, max(r.width for r in rows), tops[-1] + rows[-1].height
 
 
 def _body_layout(
@@ -187,13 +245,7 @@ def _body_layout(
     ``place_rows`` (to draw the rows) and ``obstacle_boxes`` (to report the block
     footprint) so the two never drift.
     """
-    block_w = max(r.width for r in body)
-    tops: list[float] = []
-    y = 0.0
-    for r in body:
-        tops.append(y)
-        y += r.size_mm * config.line_spacing
-    block_h = tops[-1] + body[-1].height
+    tops, block_w, block_h = _stack(body, config.line_spacing)
 
     hx, hy = _ANCHORS.get(config.position, (0.0, 1.0))
     avail_w = max(canvas_w_mm - 2 * inset_mm, 0.0)
@@ -213,7 +265,8 @@ def place_rows(
     """Place the label and flip it to y-up mm strokes.
 
     The title (nickname) is centered across the full canvas width and pinned to
-    the top edge (inset by ``inset_mm``). The body rows stack top-to-top by
+    the top edge (inset by ``inset_mm``); if it wrapped, its lines stack downward
+    from there. The body rows stack top-to-top by
     ``size_mm * line_spacing`` into a block anchored inside the canvas minus
     ``inset_mm`` at ``config.position`` and nudged by the config offsets
     (+x right, +y up); each body row is aligned within the block to match the
@@ -225,9 +278,13 @@ def place_rows(
 
     strokes: list[LineString] = []
 
-    # Title: centered on the canvas, at the top edge.
-    for r in (r for r in rendered if r.is_title):
-        strokes += _emit_row(r, (canvas_w_mm - r.width) / 2, inset_mm, canvas_h_mm)
+    # Title: each line centered on the canvas, stacked down from the top edge.
+    title = [r for r in rendered if r.is_title]
+    if title:
+        tops, _, _ = _stack(title, config.line_spacing)
+        for r, top in zip(title, tops):
+            strokes += _emit_row(r, (canvas_w_mm - r.width) / 2, inset_mm + top,
+                                 canvas_h_mm)
 
     # Body block: stacked and anchored at the chosen position.
     body = [r for r in rendered if not r.is_title]
@@ -259,11 +316,14 @@ def obstacle_boxes(
 
     boxes: list[tuple[float, float, float, float]] = []
 
-    # Title: centered on the canvas, at the top edge (y-down [inset, inset+h]).
-    for r in (r for r in rendered if r.is_title):
-        x0 = (canvas_w_mm - r.width) / 2
-        boxes.append((x0, canvas_h_mm - inset_mm - r.height,
-                      x0 + r.width, canvas_h_mm - inset_mm))
+    # Title: centered on the canvas, at the top edge (y-down [inset, inset+h]);
+    # a wrapped title is one box around all its lines.
+    title = [r for r in rendered if r.is_title]
+    if title:
+        _, title_w, title_h = _stack(title, config.line_spacing)
+        x0 = (canvas_w_mm - title_w) / 2
+        boxes.append((x0, canvas_h_mm - inset_mm - title_h,
+                      x0 + title_w, canvas_h_mm - inset_mm))
 
     # Body block: the anchored, stacked rows (y-down [ty0, ty0+block_h]).
     body = [r for r in rendered if not r.is_title]
@@ -291,5 +351,5 @@ def render_label(
     if not config.enabled:
         return []
     rows = build_rows(metadata, road, config)
-    rendered = render_rows(rows, config.font)
+    rendered = render_rows(rows, config.font, max_line_width(canvas_w_mm, inset_mm))
     return place_rows(rendered, config, canvas_w_mm, canvas_h_mm, inset_mm)

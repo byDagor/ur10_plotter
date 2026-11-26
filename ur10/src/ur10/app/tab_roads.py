@@ -150,7 +150,7 @@ class RoadsTab(BaseTab):
         with dpg.group(horizontal=True):
             dpg.add_checkbox(label="Date", tag="roads_lbl_date", default_value=True,
                              callback=self.replot)
-            dpg.add_checkbox(label="Coords", tag="roads_lbl_coords", default_value=False,
+            dpg.add_checkbox(label="Start coords", tag="roads_lbl_coords", default_value=False,
                              callback=self.replot)
         with dpg.group(horizontal=True):
             dpg.add_checkbox(label="Distance", tag="roads_lbl_dist", default_value=False,
@@ -178,7 +178,7 @@ class RoadsTab(BaseTab):
                             width=110, step=0, format="%.1f", on_enter=True, callback=self.replot)
 
         section("Compass")
-        dpg.add_checkbox(label="North compass (bottom-right)", tag="roads_cmp_on",
+        dpg.add_checkbox(label="North compass (top-right)", tag="roads_cmp_on",
                          default_value=False, callback=self.replot)
         dpg.add_input_float(label="Size (mm)", tag="roads_cmp_r", default_value=9.0,
                             width=110, step=0, format="%.1f", on_enter=True, callback=self.replot)
@@ -466,18 +466,19 @@ class RoadsTab(BaseTab):
         """Label LineStrings (y-up mm) plus the rectangles they occupy, or
         ([], []) if the label is off/empty.
 
-        The glyph geometry is cached by (rows, font); only placement re-runs when
-        the user drags position/nudge/spacing (which don't change glyph shape).
-        The rectangles let ``layout`` fit the road clear of the label.
+        The glyph geometry is cached by (rows, font, wrap width); only placement
+        re-runs when the user drags position/nudge/spacing (which don't change
+        glyph shape). The rectangles let ``layout`` fit the road clear of the label.
         """
         if not label_cfg.enabled:
             return [], []
         try:
             rows = label.build_rows(self._read_metadata(), self.road, label_cfg)
+            max_w = label.max_line_width(config.canvas_w_mm, config.margin_mm)
             key = (tuple((r.text, round(r.size_mm, 3), r.is_title)
-                         for r in rows), label_cfg.font)
+                         for r in rows), label_cfg.font, round(max_w, 3))
             if key != self._label_glyph_key:
-                self._label_glyphs = label.render_rows(rows, label_cfg.font)
+                self._label_glyphs = label.render_rows(rows, label_cfg.font, max_w)
                 self._label_glyph_key = key
             self._label_error = None
             args = (self._label_glyphs, label_cfg, config.canvas_w_mm,

@@ -1,0 +1,15 @@
+{
+  "nickname": "Vallar",
+  "real_name": null,
+  "date_first_skated": "August 22, 2026",
+  "address": "Veia Tschessa 36, 7458 Mon, Switzerland",
+  "start": {
+    "lat": 46.651272,
+    "lon": 9.564484
+  },
+  "finish": {
+    "lat": 46.660786,
+    "lon": 9.569205
+  },
+  "created_at": "2026-11-24T23:49:06"
+}

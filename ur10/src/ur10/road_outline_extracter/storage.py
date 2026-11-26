@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
@@ -40,8 +41,14 @@ def road_dir(slug: str, base_dir: Path = DEFAULT_ROADS_DIR) -> Path:
 
 
 def slugify(text: str) -> str:
-    """Filesystem-safe slug: lowercase, alphanumerics joined by hyphens."""
-    slug = re.sub(r"[^a-z0-9]+", "-", text.strip().lower()).strip("-")
+    """Filesystem-safe slug: lowercase, alphanumerics joined by hyphens.
+
+    Accents are folded to their base letter ("España" -> "espana") rather than
+    being treated as separators ("espa-a").
+    """
+    folded = "".join(
+        c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
+    slug = re.sub(r"[^a-z0-9]+", "-", folded.strip().lower()).strip("-")
     return slug or "road"
 
 

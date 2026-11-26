@@ -21,6 +21,9 @@ def extract_road(
     """Download, route, stitch, project, trim, and simplify into a centerline."""
     waypoints = list(waypoints or [])
     graph = osm.download_graph([start, *waypoints, finish], network_type=network_type)
-    route = osm.route_nodes(graph, start, finish, waypoints)
-    line_wgs84 = osm.route_linestring(graph, route)
+    # Route and stitch on the undirected graph so a one-way segment never blocks
+    # extraction -- we draw the road, we don't drive it (see osm.undirected).
+    road_graph = osm.undirected(graph)
+    route = osm.route_nodes(road_graph, start, finish, waypoints)
+    line_wgs84 = osm.route_linestring(road_graph, route)
     return geometry.extract_centerline(line_wgs84, start, finish, simplify_tolerance_m)
