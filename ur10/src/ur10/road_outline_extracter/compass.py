@@ -34,19 +34,24 @@ def render(
     canvas_h_mm: float,
     inset_mm: float,
     radius_mm: float = 9.0,
+    offset_x_mm: float = 0.0,
+    offset_y_mm: float = 0.0,
 ) -> list[LineString]:
     """Compass strokes (y-up mm) in the top-right corner. [] if size <= 0.
 
     ``radius_mm`` is the overall footprint radius from the center to the "N".
+    ``offset_x_mm`` / ``offset_y_mm`` nudge the compass from that corner
+    (+x right, +y up), matching the label's nudge convention.
     """
     r = radius_mm
     if r <= 0:
         return []
 
-    # Center: inset from the top-right corner by the (pulled-in) margin + the footprint.
+    # Center: inset from the top-right corner by the (pulled-in) margin + the
+    # footprint, then nudged by the user offsets (+x right, +y up).
     inset = max(inset_mm - CORNER_PULL_MM, 0.0)
-    cx = canvas_w_mm - inset - r
-    cy = canvas_h_mm - inset - r  # y-up: top is large y
+    cx = canvas_w_mm - inset - r + offset_x_mm
+    cy = canvas_h_mm - inset - r + offset_y_mm  # y-up: top is large y
 
     th = math.radians(rotation_deg)
     nx, ny = -math.sin(th), math.cos(th)   # north, after the road's CCW rotation

@@ -53,8 +53,8 @@ free user parameter, never hardcoded.
 - `label.py` — optional metadata label. The **nickname** is a title pinned to
   the **canvas top-center** (+2 mm); the rest form an anchored, nudgeable block:
   **date** / **start coords in DMS + road length on one row** (`37°20'29.5"N
-  121°38'34.4"W | 10.1 km / 6.3 mi`, start point only — `format_dms`; either field
-  stands alone) / **real name** / **address** / descent / max grade. Any field toggles off. Lines wider than the canvas minus the margins
+  121°38'34.4"W - 10.1 km`, start point only — `format_dms`; either field stands
+  alone) / **real name** / **address** / descent / max grade. Any field toggles off. Lines wider than the canvas minus the margins
   **word-wrap** onto extra lines (`render_rows(..., max_width_mm)`; a single word
   that's still too wide is hard-broken; a wrapped title stacks downward from the
   top; the tab includes the wrap width in its glyph-cache key). Emits
@@ -109,7 +109,8 @@ Paste button.
 - **North compass** (`compass.py` + `LabelConfig.compass_*`): an optional
   symmetric-diamond needle + "N" (no ring) in the top-right corner, whose
   needle tracks `rotation_deg` so north stays truthful when the road is spun to
-  fit. Off by default.
+  fit. Size and an x/y nudge (`compass_offset_x_mm`/`_y_mm`, +x right / +y up) are
+  adjustable. Off by default.
 - **Capture**: two points (start + finish) — **not** multi-waypoint (see the
   "not wanted" note under Future work); in PLOTTUR10 entered as `lat, lon` (with
   a Paste button), replacing the original click-on-map.

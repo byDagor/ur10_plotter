@@ -8,7 +8,7 @@ form a block anchored at the user's chosen position (a corner or center):
     ......... <nickname> .........        (canvas top-center, the title)
 
     <date skated>                         <- this block is anchored + nudgeable
-    <start coords, DMS> | <road length>      (one row; either stands alone)
+    <start coords, DMS> - <road length>      (one row; either stands alone)
     <real name>
     <address>                                (optional, reverse-geocoded)
     <descent m / ft>                         (optional, from the DEM profile)
@@ -48,7 +48,7 @@ from .models import ExtractedRoad, LabelConfig, LatLon, RoadMetadata
 NICKNAME_SIZE_BONUS_MM = 2.0
 
 # Joins the start coordinates and the road length when both share one line.
-COORD_DISTANCE_SEP = " | "
+COORD_DISTANCE_SEP = " - "
 
 # Anchor presets -> (horizontal, vertical) fraction of the usable area, in the
 # y-*down* canvas frame: (0, 0) is top-left, (1, 1) is bottom-right.
@@ -124,8 +124,7 @@ def build_rows(
     if config.show_coords and metadata.start:
         coord_distance.append(format_dms(metadata.start))
     if config.show_distance and road is not None:
-        km = road.length_m / 1000
-        coord_distance.append(f"{km:.1f} km / {km * 0.621:.1f} mi")
+        coord_distance.append(f"{road.length_m / 1000:.1f} km")
     if coord_distance:
         rows.append(RowSpec(COORD_DISTANCE_SEP.join(coord_distance), base))
     if config.show_name and metadata.real_name:

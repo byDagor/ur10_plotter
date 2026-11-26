@@ -126,6 +126,8 @@ class LabelConfig:
     clearance_mm: float = 4.0  # gap kept between the road and the label footprint
     compass_enabled: bool = False
     compass_radius_mm: float = 9.0
+    compass_offset_x_mm: float = 0.0  # nudge from the top-right corner, +x right
+    compass_offset_y_mm: float = 0.0  # nudge from the top-right corner, +y up
 
 
 @dataclass

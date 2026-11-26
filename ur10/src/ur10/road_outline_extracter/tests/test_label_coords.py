@@ -72,7 +72,7 @@ def test_distance_shares_the_coordinates_line():
     rows = [r.text for r in label.build_rows(meta, _road(), cfg)]
     assert rows == [
         "2021-06-01",
-        "37°20'29.5\"N 121°38'34.4\"W | 2.3 km / 1.5 mi",   # coords + distance, one row
+        "37°20'29.5\"N 121°38'34.4\"W - 2.3 km",   # coords + distance, one row
         "Mount Hamilton Road",
     ]
 
@@ -81,7 +81,7 @@ def test_distance_stands_alone_without_coords():
     meta = RoadMetadata(start=LatLon(37.3415325, -121.6429004))
     cfg = LabelConfig(enabled=True, show_name=False, show_date=False,
                       show_coords=False, show_distance=True)
-    assert [r.text for r in label.build_rows(meta, _road(), cfg)] == ["2.3 km / 1.5 mi"]
+    assert [r.text for r in label.build_rows(meta, _road(), cfg)] == ["2.3 km"]
 
 
 def test_coords_stand_alone_without_distance():

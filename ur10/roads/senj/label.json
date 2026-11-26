@@ -5,7 +5,7 @@
   "show_nickname": true,
   "show_date": true,
   "show_coords": true,
-  "show_distance": false,
+  "show_distance": true,
   "show_elevation_loss": false,
   "show_max_grade": false,
   "font": "futural",

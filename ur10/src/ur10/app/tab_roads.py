@@ -182,6 +182,10 @@ class RoadsTab(BaseTab):
                          default_value=False, callback=self.replot)
         dpg.add_input_float(label="Size (mm)", tag="roads_cmp_r", default_value=9.0,
                             width=110, step=0, format="%.1f", on_enter=True, callback=self.replot)
+        dpg.add_input_float(label="Nudge X (mm)", tag="roads_cmp_ox", default_value=0.0,
+                            width=110, step=0, on_enter=True, callback=self.replot)
+        dpg.add_input_float(label="Nudge Y (mm)", tag="roads_cmp_oy", default_value=0.0,
+                            width=110, step=0, on_enter=True, callback=self.replot)
 
         section("Export")
         dpg.add_button(label="Save SVG...", tag="roads_btn_save", width=-1,
@@ -439,6 +443,8 @@ class RoadsTab(BaseTab):
             clearance_mm=float(dpg.get_value("roads_lbl_gap")),
             compass_enabled=dpg.get_value("roads_cmp_on"),
             compass_radius_mm=float(dpg.get_value("roads_cmp_r")),
+            compass_offset_x_mm=float(dpg.get_value("roads_cmp_ox")),
+            compass_offset_y_mm=float(dpg.get_value("roads_cmp_oy")),
         )
 
     def _apply_label_config(self, cfg):
@@ -460,6 +466,8 @@ class RoadsTab(BaseTab):
         dpg.set_value("roads_lbl_gap", cfg.clearance_mm)
         dpg.set_value("roads_cmp_on", cfg.compass_enabled)
         dpg.set_value("roads_cmp_r", cfg.compass_radius_mm)
+        dpg.set_value("roads_cmp_ox", cfg.compass_offset_x_mm)
+        dpg.set_value("roads_cmp_oy", cfg.compass_offset_y_mm)
         self._label_glyph_key = None        # force glyph re-render for the new run
 
     def _label_strokes(self, config, label_cfg):
@@ -527,7 +535,8 @@ class RoadsTab(BaseTab):
         # get them identically.
         compass_strokes = (
             compass.render(config.rotation_deg, config.canvas_w_mm, config.canvas_h_mm,
-                           config.margin_mm, label_cfg.compass_radius_mm)
+                           config.margin_mm, label_cfg.compass_radius_mm,
+                           label_cfg.compass_offset_x_mm, label_cfg.compass_offset_y_mm)
             if label_cfg.compass_enabled else []
         )
         extras = label_strokes + compass_strokes

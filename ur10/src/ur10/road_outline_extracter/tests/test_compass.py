@@ -31,3 +31,17 @@ def test_compass_never_leaves_the_page_when_margin_is_small():
 
 def test_compass_off_when_radius_zero():
     assert compass.render(0.0, W, H, INSET, 0.0) == []
+
+
+def _center(strokes):
+    xs = [x for s in strokes for x, _ in s.coords]
+    ys = [y for s in strokes for _, y in s.coords]
+    return (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
+
+
+def test_nudge_moves_the_compass_plus_x_right_plus_y_up():
+    bx, by = _center(compass.render(0.0, W, H, MARGIN, R))
+    mx, my = _center(compass.render(0.0, W, H, MARGIN, R,
+                                    offset_x_mm=-20.0, offset_y_mm=15.0))
+    assert mx == pytest.approx(bx - 20.0)   # -x moves it left
+    assert my == pytest.approx(by + 15.0)   # +y moves it up (y-up frame)

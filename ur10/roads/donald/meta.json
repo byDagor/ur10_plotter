@@ -1,0 +1,15 @@
+{
+  "nickname": "Donald",
+  "real_name": null,
+  "date_first_skated": "June 25, 2025",
+  "address": "Evanger, Brekkhusfjellet, Voss, Vestland, Norway",
+  "start": {
+    "lat": 60.746317,
+    "lon": 6.13932
+  },
+  "finish": {
+    "lat": 60.743884,
+    "lon": 6.142193
+  },
+  "created_at": "2026-11-26T11:15:55"
+}
